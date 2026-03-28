@@ -19,11 +19,16 @@ public sealed class StateEngine
         _lastOutput = now;
     }
 
-    public void OnOutput(string text, DateTimeOffset now)
+    public void OnOutput(string? text, DateTimeOffset now)
     {
+        if (Current == AgentState.Disconnected)
+        {
+            return;
+        }
+
         _lastOutput = now;
 
-        var lowerText = text.ToLowerInvariant();
+        var lowerText = text?.ToLowerInvariant() ?? string.Empty;
         if (lowerText.Contains("running", StringComparison.Ordinal) ||
             lowerText.Contains("thinking", StringComparison.Ordinal) ||
             lowerText.Contains("tool", StringComparison.Ordinal))

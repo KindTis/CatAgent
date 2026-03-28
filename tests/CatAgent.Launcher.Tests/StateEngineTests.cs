@@ -52,4 +52,30 @@ public class StateEngineTests
 
         Assert.Equal(AgentState.Disconnected, engine.Current);
     }
+
+    [Fact]
+    public void OutputAfterStop_KeepsDisconnected()
+    {
+        var engine = new StateEngine(TimeSpan.FromSeconds(10));
+        var now = DateTimeOffset.Parse("2026-03-29T00:00:00+09:00");
+        engine.OnCodexStarted(now);
+        engine.OnCodexStopped();
+
+        engine.OnOutput("running tool", now.AddSeconds(1));
+
+        Assert.Equal(AgentState.Disconnected, engine.Current);
+    }
+
+    [Fact]
+    public void NullOutput_DoesNotThrow_AndPreservesIdle()
+    {
+        var engine = new StateEngine(TimeSpan.FromSeconds(10));
+        var now = DateTimeOffset.Parse("2026-03-29T00:00:00+09:00");
+        engine.OnCodexStarted(now);
+
+        var exception = Record.Exception(() => engine.OnOutput(null!, now.AddSeconds(1)));
+
+        Assert.Null(exception);
+        Assert.Equal(AgentState.Idle, engine.Current);
+    }
 }
