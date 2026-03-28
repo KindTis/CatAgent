@@ -68,7 +68,9 @@ public sealed class CodexProcessRunner
 
         await process.WaitForExitAsync().ConfigureAwait(false);
         inputCancellationSource.Cancel();
-        await Task.WhenAll(inputTask, stdoutTask, stderrTask).ConfigureAwait(false);
+        await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+
+        await WaitForInputCompletionAsync(inputTask).ConfigureAwait(false);
 
         return process.ExitCode;
     }
@@ -131,6 +133,15 @@ public sealed class CodexProcessRunner
             await destination.WriteAsync(chunk).ConfigureAwait(false);
             await destination.FlushAsync().ConfigureAwait(false);
             onOutputChunk?.Invoke(chunk);
+        }
+    }
+
+    private static async Task WaitForInputCompletionAsync(Task inputTask)
+    {
+        var completedTask = await Task.WhenAny(inputTask, Task.Delay(TimeSpan.FromMilliseconds(500))).ConfigureAwait(false);
+        if (completedTask == inputTask)
+        {
+            await inputTask.ConfigureAwait(false);
         }
     }
 }

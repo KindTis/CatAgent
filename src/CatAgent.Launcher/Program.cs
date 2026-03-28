@@ -13,6 +13,7 @@ static async Task<int> RunAsync(string[] args)
     var tokenEstimator = new TokenEstimator();
     var reporter = new ConsoleReporter(Console.Error);
     var runner = new CodexProcessRunner();
+    var syncRoot = new object();
     using var cancellationSource = new CancellationTokenSource();
 
     ConsoleCancelEventHandler? cancelHandler = (_, eventArgs) =>
@@ -25,25 +26,31 @@ static async Task<int> RunAsync(string[] args)
 
     try
     {
-        stateEngine.OnCodexStarted(DateTimeOffset.Now);
-        reporter.ReportState(stateEngine.Current);
+        lock (syncRoot)
+        {
+            stateEngine.OnCodexStarted(DateTimeOffset.Now);
+            reporter.ReportState(stateEngine.Current);
+        }
 
-        var tickTask = RunTickLoopAsync(stateEngine, reporter, cancellationSource.Token);
+        var tickTask = RunTickLoopAsync(stateEngine, reporter, syncRoot, cancellationSource.Token);
         var exitCode = await runner.RunAsync(
             options,
             Console.In,
             Console.Out,
             Console.Error,
-            onInputChunk: chunk => tokenEstimator.AddInput(chunk),
-            onOutputChunk: chunk => HandleOutputChunk(chunk, stateEngine, tokenEstimator, reporter),
+            onInputChunk: chunk => HandleInputChunk(chunk, tokenEstimator, syncRoot),
+            onOutputChunk: chunk => HandleOutputChunk(chunk, stateEngine, tokenEstimator, reporter, syncRoot),
             cancellationToken: cancellationSource.Token);
 
         cancellationSource.Cancel();
         await tickTask;
 
-        stateEngine.OnCodexStopped();
-        reporter.ReportState(stateEngine.Current);
-        reporter.ReportTotals(tokenEstimator.InputTotal, tokenEstimator.OutputTotal);
+        lock (syncRoot)
+        {
+            stateEngine.OnCodexStopped();
+            reporter.ReportState(stateEngine.Current);
+            reporter.ReportTotals(tokenEstimator.InputTotal, tokenEstimator.OutputTotal);
+        }
 
         return exitCode;
     }
@@ -58,36 +65,60 @@ static async Task<int> RunAsync(string[] args)
     }
 }
 
+static void HandleInputChunk(
+    string chunk,
+    TokenEstimator tokenEstimator,
+    object syncRoot)
+{
+    lock (syncRoot)
+    {
+        tokenEstimator.AddInput(chunk);
+    }
+}
+
 static void HandleOutputChunk(
     string chunk,
     StateEngine stateEngine,
     TokenEstimator tokenEstimator,
-    ConsoleReporter reporter)
+    ConsoleReporter reporter,
+    object syncRoot)
 {
-    var plain = AnsiStripper.Strip(chunk);
-    tokenEstimator.AddOutput(plain);
-    stateEngine.OnOutput(plain, DateTimeOffset.Now);
-    reporter.ReportState(stateEngine.Current);
+    lock (syncRoot)
+    {
+        var plain = AnsiStripper.Strip(chunk);
+        tokenEstimator.AddOutput(plain);
+        stateEngine.OnOutput(plain, DateTimeOffset.Now);
+        reporter.ReportState(stateEngine.Current);
+    }
 }
 
 static async Task RunTickLoopAsync(
     StateEngine stateEngine,
     ConsoleReporter reporter,
+    object syncRoot,
     CancellationToken cancellationToken)
 {
     try
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
-        var lastReportedState = stateEngine.Current;
+        AgentState lastReportedState;
+
+        lock (syncRoot)
+        {
+            lastReportedState = stateEngine.Current;
+        }
 
         while (await timer.WaitForNextTickAsync(cancellationToken))
         {
-            stateEngine.Tick(DateTimeOffset.Now);
-
-            if (stateEngine.Current != lastReportedState)
+            lock (syncRoot)
             {
-                lastReportedState = stateEngine.Current;
-                reporter.ReportState(stateEngine.Current);
+                stateEngine.Tick(DateTimeOffset.Now);
+
+                if (stateEngine.Current != lastReportedState)
+                {
+                    lastReportedState = stateEngine.Current;
+                    reporter.ReportState(stateEngine.Current);
+                }
             }
         }
     }

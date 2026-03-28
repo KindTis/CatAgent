@@ -1,5 +1,6 @@
 using CatAgent.Launcher.Runtime;
 using CatAgent.Launcher.State;
+using System.Collections.Concurrent;
 
 namespace CatAgent.Launcher.Tests;
 
@@ -23,16 +24,16 @@ public class SmokeTests
         var stdout = new StringWriter();
         var stderr = new StringWriter();
         var input = new StringReader("hello");
-        var inputChunks = new List<string>();
-        var outputChunks = new List<string>();
+        var inputChunks = new ConcurrentQueue<string>();
+        var outputChunks = new ConcurrentQueue<string>();
 
         var exitCode = await runner.RunAsync(
             options,
             input,
             stdout,
             stderr,
-            onInputChunk: chunk => inputChunks.Add(chunk),
-            onOutputChunk: chunk => outputChunks.Add(chunk),
+            onInputChunk: chunk => inputChunks.Enqueue(chunk),
+            onOutputChunk: chunk => outputChunks.Enqueue(chunk),
             cancellationToken: CancellationToken.None);
 
         Assert.Equal(0, exitCode);
