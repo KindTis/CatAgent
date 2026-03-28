@@ -1,31 +1,41 @@
+using CatAgent.Contracts;
+using CatAgent.Overlay.Animation;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.CompilerServices;
 
 namespace CatAgent.Overlay.ViewModels;
 
 public sealed class OverlayViewModel : INotifyPropertyChanged
 {
-    private bool _isConnected;
+    private readonly AnimationQueue _animationQueue;
+    private readonly Queue<string> _pendingFrames = new();
+
+    private OverlayState _state = OverlayState.Disconnect;
     private long _inputTokens;
     private long _outputTokens;
     private bool _isOverlayTextVisible = true;
+    private long? _previousInputTokens;
+    private long? _previousOutputTokens;
+    private string _currentSpriteKey = SpriteSet.Disconnect;
+    private string _spriteDirectory = Path.Combine(AppContext.BaseDirectory, "catimages");
+
+    public OverlayViewModel(AnimationSettings? animationSettings = null)
+    {
+        _animationQueue = new AnimationQueue(animationSettings);
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public bool IsConnected
     {
-        get => _isConnected;
+        get => _state != OverlayState.Disconnect;
         set
         {
-            if (_isConnected == value)
-            {
-                return;
-            }
-
-            _isConnected = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(StatusText));
-            OnPropertyChanged(nameof(OverlayText));
+            var targetState = value
+                ? (_state == OverlayState.Disconnect ? OverlayState.Idle : _state)
+                : OverlayState.Disconnect;
+            SetState(targetState);
         }
     }
 
@@ -77,15 +87,146 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
         }
     }
 
-    public string StatusText => IsConnected ? "Connected" : "Disconnected";
+    public OverlayState State => _state;
+
+    public string StatusText => _state switch
+    {
+        OverlayState.Active => "작업중",
+        OverlayState.Idle => "대기",
+        _ => "미연결",
+    };
 
     public string OverlayText => IsOverlayTextVisible
         ? $"IN: {InputTokens}  OUT: {OutputTokens}"
         : string.Empty;
 
+    public TimeSpan FrameInterval => _animationQueue.Settings.FrameInterval;
+
+    public string CurrentSpriteKey
+    {
+        get => _currentSpriteKey;
+        private set
+        {
+            if (string.Equals(_currentSpriteKey, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _currentSpriteKey = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CurrentSpritePath));
+        }
+    }
+
+    public string CurrentSpritePath => Path.Combine(_spriteDirectory, $"{CurrentSpriteKey}.png");
+
+    public string SpriteDirectory
+    {
+        get => _spriteDirectory;
+        set
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(value);
+
+            if (string.Equals(_spriteDirectory, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _spriteDirectory = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CurrentSpritePath));
+        }
+    }
+
     public void ToggleOverlayText()
     {
         IsOverlayTextVisible = !IsOverlayTextVisible;
+    }
+
+    public void ApplyEvent(OverlayEventMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        ApplyEvent(message.TokenInTotal, message.TokenOutTotal, message.State);
+    }
+
+    public void ApplyEvent(long inputTokens, long outputTokens, OverlayState state)
+    {
+        var previousIn = _previousInputTokens ?? inputTokens;
+        var previousOut = _previousOutputTokens ?? outputTokens;
+
+        _animationQueue.EnqueueForDelta(
+            previousIn,
+            previousOut,
+            inputTokens,
+            outputTokens,
+            isConnected: state != OverlayState.Disconnect);
+
+        foreach (var frame in _animationQueue.DequeueAll())
+        {
+            _pendingFrames.Enqueue(frame);
+        }
+
+        _previousInputTokens = inputTokens;
+        _previousOutputTokens = outputTokens;
+
+        InputTokens = inputTokens;
+        OutputTokens = outputTokens;
+        SetState(state);
+
+        // Start rendering immediately when a new burst is queued.
+        if (_pendingFrames.Count > 0)
+        {
+            AdvanceAnimationFrame();
+        }
+    }
+
+    public void AdvanceAnimationFrame()
+    {
+        if (_pendingFrames.TryDequeue(out var frame))
+        {
+            CurrentSpriteKey = frame;
+            return;
+        }
+
+        CurrentSpriteKey = _state == OverlayState.Disconnect ? SpriteSet.Disconnect : SpriteSet.Idle;
+    }
+
+    public string PeekNextAnimationKind()
+    {
+        if (_pendingFrames.TryPeek(out var pending))
+        {
+            return ToAnimationKind(pending);
+        }
+
+        return ToAnimationKind(CurrentSpriteKey);
+    }
+
+    private void SetState(OverlayState state)
+    {
+        if (_state == state)
+        {
+            return;
+        }
+
+        _state = state;
+        OnPropertyChanged(nameof(State));
+        OnPropertyChanged(nameof(IsConnected));
+        OnPropertyChanged(nameof(StatusText));
+    }
+
+    private static string ToAnimationKind(string spriteKey)
+    {
+        if (spriteKey.StartsWith("in_", StringComparison.Ordinal))
+        {
+            return "in";
+        }
+
+        if (spriteKey.StartsWith("out_", StringComparison.Ordinal))
+        {
+            return "out";
+        }
+
+        return spriteKey;
     }
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)

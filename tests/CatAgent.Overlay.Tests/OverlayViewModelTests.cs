@@ -1,11 +1,12 @@
-namespace CatAgent.Overlay.Tests;
-
+using CatAgent.Contracts;
 using CatAgent.Overlay.ViewModels;
+
+namespace CatAgent.Overlay.Tests;
 
 public class OverlayViewModelTests
 {
     [Fact]
-    public void ToggleOverlayText_토글된다()
+    public void ToggleOverlayText_TogglesVisibility()
     {
         var vm = new OverlayViewModel();
         var before = vm.IsOverlayTextVisible;
@@ -16,7 +17,7 @@ public class OverlayViewModelTests
     }
 
     [Fact]
-    public void 상태와_토큰_속성을_보유한다()
+    public void ViewModel_ExposesStateAndTokenValues()
     {
         var vm = new OverlayViewModel
         {
@@ -30,5 +31,16 @@ public class OverlayViewModelTests
         Assert.Equal(34, vm.OutputTokens);
         Assert.Contains("12", vm.OverlayText);
         Assert.Contains("34", vm.OverlayText);
+    }
+
+    [Fact]
+    public void ApplyEvent_WhenTokenOutIncreases_QueuesOutAnimation()
+    {
+        var vm = new OverlayViewModel();
+        vm.ApplyEvent(10, 10, OverlayState.Idle);
+
+        vm.ApplyEvent(10, 20, OverlayState.Idle);
+
+        Assert.Equal("out", vm.PeekNextAnimationKind());
     }
 }
