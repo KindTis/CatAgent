@@ -31,21 +31,21 @@ public class LauncherOptionsTests
     }
 
     [Fact]
-    public void Parse_ArgsBeforeDoubleDash_ThrowsArgumentException()
-    {
-        var exception = Assert.Throws<ArgumentException>(() =>
-            LauncherOptions.Parse(new[] { "one", "--", "two", "three" }));
-
-        Assert.Contains("Place '--' first or omit it.", exception.Message);
-    }
-
-    [Fact]
     public void Parse_DoubleDashFirst_PassesArgsAfterSeparator()
     {
         var options = LauncherOptions.Parse(new[] { "--", "two", "three" });
 
         Assert.Equal("codex", options.Executable);
         Assert.Equal(new[] { "two", "three" }, options.CodexArgs);
+    }
+
+    [Fact]
+    public void Parse_ArgsBeforeDoubleDash_PassesArgsAfterSeparator()
+    {
+        var options = LauncherOptions.Parse(new[] { "one", "--", "two" });
+
+        Assert.Equal("codex", options.Executable);
+        Assert.Equal(new[] { "two" }, options.CodexArgs);
     }
 
     [Fact]
