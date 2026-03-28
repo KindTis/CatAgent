@@ -3,11 +3,63 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="CatAgent Overlay"
         Width="320"
-        Height="320">
-  <Grid>
-    <TextBlock HorizontalAlignment="Center"
-               VerticalAlignment="Center"
-               Text="CatAgent Overlay"
-               FontSize="20" />
-  </Grid>
+        Height="220"
+        AllowsTransparency="True"
+        Background="Transparent"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Topmost="True">
+    <Grid x:Name="Root" Background="#01000000" Margin="12">
+        <Border Background="#CC1E1E1E" CornerRadius="14" Padding="16">
+            <StackPanel>
+                <TextBlock Text="CatAgent" FontSize="20" FontWeight="SemiBold" Foreground="White" />
+                <TextBlock Margin="0,8,0,0" Text="{Binding StatusText}" Foreground="#FFD0D0D0" />
+                <TextBlock Margin="0,6,0,0" Text="{Binding OverlayText}" Foreground="#FFF4F4F4">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsOverlayTextVisible}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
+        </Border>
+
+        <Button x:Name="MenuButton"
+                Width="28"
+                Height="28"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Content="☰"
+                FontSize="14"
+                Cursor="Hand"
+                Click="MenuButton_Click">
+            <Button.Style>
+                <Style TargetType="Button">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Setter Property="Opacity" Value="0.92" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ElementName=Root, Path=IsMouseOver}" Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Button.Style>
+            <Button.ContextMenu>
+                <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                    <MenuItem Header="상태표시 토글"
+                              IsCheckable="True"
+                              IsChecked="{Binding IsOverlayTextVisible}"
+                              Click="ToggleOverlayTextMenu_Click" />
+                    <Separator />
+                    <MenuItem Header="종료" Click="ExitMenu_Click" />
+                </ContextMenu>
+            </Button.ContextMenu>
+        </Button>
+    </Grid>
 </Window>
