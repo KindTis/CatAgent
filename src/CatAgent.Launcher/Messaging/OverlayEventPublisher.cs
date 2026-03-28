@@ -28,6 +28,12 @@ public sealed class OverlayEventPublisher
         return _pipeServer.PublishAsync(payload, cancellationToken);
     }
 
+    public Task PublishAsync(OverlayEventMessage payload, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        return _pipeServer.PublishAsync(payload, cancellationToken);
+    }
+
     private static OverlayState ToOverlayState(AgentState state)
     {
         return state switch
