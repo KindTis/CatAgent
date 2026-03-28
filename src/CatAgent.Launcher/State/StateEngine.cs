@@ -21,12 +21,12 @@ public sealed class StateEngine
 
     public void OnOutput(string? text, DateTimeOffset now)
     {
+        _lastOutput = now;
+
         if (Current == AgentState.Disconnected)
         {
             return;
         }
-
-        _lastOutput = now;
 
         var lowerText = text?.ToLowerInvariant() ?? string.Empty;
         if (lowerText.Contains("running", StringComparison.Ordinal) ||

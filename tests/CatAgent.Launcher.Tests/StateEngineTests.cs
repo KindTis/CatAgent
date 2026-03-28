@@ -67,6 +67,23 @@ public class StateEngineTests
     }
 
     [Fact]
+    public void OutputAfterStop_UpdatesLastOutput_AndKeepsDisconnected()
+    {
+        var engine = new StateEngine(TimeSpan.FromSeconds(10));
+        var startedAt = DateTimeOffset.Parse("2026-03-29T00:00:00+09:00");
+        var outputAt = startedAt.AddSeconds(3);
+        engine.OnCodexStarted(startedAt);
+        engine.OnCodexStopped();
+
+        engine.OnOutput("running", outputAt);
+
+        var field = typeof(StateEngine).GetField("_lastOutput", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        var lastOutput = Assert.IsType<DateTimeOffset>(field?.GetValue(engine));
+        Assert.Equal(outputAt, lastOutput);
+        Assert.Equal(AgentState.Disconnected, engine.Current);
+    }
+
+    [Fact]
     public void NullOutput_DoesNotThrow_AndPreservesIdle()
     {
         var engine = new StateEngine(TimeSpan.FromSeconds(10));
