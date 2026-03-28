@@ -10,4 +10,8 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\CatAgent.Contracts\CatAgent.Contracts.csproj" />
+  </ItemGroup>
+
 </Project>
