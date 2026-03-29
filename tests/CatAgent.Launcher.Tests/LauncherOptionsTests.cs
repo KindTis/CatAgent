@@ -4,12 +4,15 @@ namespace CatAgent.Launcher.Tests;
 
 public class LauncherOptionsTests
 {
+    private static string ExpectedExecutable =>
+        OperatingSystem.IsWindows() ? "codex.cmd" : "codex";
+
     [Fact]
     public void Parse_NoArgs_UsesCodexWithoutArgs()
     {
         var options = LauncherOptions.Parse(Array.Empty<string>());
 
-        Assert.Equal("codex", options.Executable);
+        Assert.Equal(ExpectedExecutable, options.Executable);
         Assert.Empty(options.CodexArgs);
     }
 
@@ -26,7 +29,7 @@ public class LauncherOptionsTests
     {
         var options = LauncherOptions.Parse(new[] { "--" });
 
-        Assert.Equal("codex", options.Executable);
+        Assert.Equal(ExpectedExecutable, options.Executable);
         Assert.Empty(options.CodexArgs);
     }
 
@@ -35,7 +38,7 @@ public class LauncherOptionsTests
     {
         var options = LauncherOptions.Parse(new[] { "--", "two", "three" });
 
-        Assert.Equal("codex", options.Executable);
+        Assert.Equal(ExpectedExecutable, options.Executable);
         Assert.Equal(new[] { "two", "three" }, options.CodexArgs);
     }
 
@@ -44,7 +47,7 @@ public class LauncherOptionsTests
     {
         var options = LauncherOptions.Parse(new[] { "one", "--", "two" });
 
-        Assert.Equal("codex", options.Executable);
+        Assert.Equal(ExpectedExecutable, options.Executable);
         Assert.Equal(new[] { "two" }, options.CodexArgs);
     }
 
@@ -53,7 +56,7 @@ public class LauncherOptionsTests
     {
         var options = LauncherOptions.Parse(new[] { "alpha", "beta" });
 
-        Assert.Equal("codex", options.Executable);
+        Assert.Equal(ExpectedExecutable, options.Executable);
         Assert.Equal(new[] { "alpha", "beta" }, options.CodexArgs);
     }
 
@@ -80,4 +83,5 @@ public class LauncherOptionsTests
 
         Assert.Equal(new[] { "alpha", "beta" }, options.CodexArgs);
     }
+
 }
