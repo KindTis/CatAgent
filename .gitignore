@@ -1,3 +1,7 @@
 .worktrees/
 bin/
 obj/
+.tmp/
+docs/appserver-schema/
+docs/appserver-schema.json
+docs/superpowers/plans/
