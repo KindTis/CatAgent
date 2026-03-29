@@ -2,6 +2,9 @@ using CatAgent.Contracts;
 using CatAgent.Overlay.Messaging;
 using CatAgent.Overlay.ViewModels;
 using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 
 namespace CatAgent.Overlay;
@@ -94,5 +97,46 @@ public partial class MainWindow : Window
     private void ExitMenu_Click(object sender, RoutedEventArgs e)
     {
         Close();
+    }
+
+    private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source &&
+            IsDescendantOf(source, MenuButton))
+        {
+            return;
+        }
+
+        try
+        {
+            DragMove();
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private static bool IsDescendantOf(DependencyObject source, DependencyObject ancestor)
+    {
+        for (DependencyObject? current = source; current is not null; current = GetParent(current))
+        {
+            if (ReferenceEquals(current, ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static DependencyObject? GetParent(DependencyObject element)
+    {
+        return element switch
+        {
+            Visual => VisualTreeHelper.GetParent(element),
+            Visual3D => VisualTreeHelper.GetParent(element),
+            FrameworkContentElement content => content.Parent,
+            _ => LogicalTreeHelper.GetParent(element),
+        };
     }
 }

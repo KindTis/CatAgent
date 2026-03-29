@@ -1,5 +1,6 @@
 using CatAgent.Contracts;
 using CatAgent.Overlay.Animation;
+using CatAgent.Overlay.Assets;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -8,6 +9,7 @@ namespace CatAgent.Overlay.ViewModels;
 
 public sealed class OverlayViewModel : INotifyPropertyChanged
 {
+    private const int ActiveLoopBurstRepeatCount = 3;
     private readonly AnimationQueue _animationQueue;
     private readonly Queue<string> _pendingFrames = new();
 
@@ -18,7 +20,7 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
     private long? _previousInputTokens;
     private long? _previousOutputTokens;
     private string _currentSpriteKey = SpriteSet.Disconnect;
-    private string _spriteDirectory = Path.Combine(AppContext.BaseDirectory, "catimages");
+    private string _spriteDirectory = SpriteAssetLocator.Resolve(AppContext.BaseDirectory, Environment.CurrentDirectory);
 
     public OverlayViewModel(AnimationSettings? animationSettings = null)
     {
@@ -151,6 +153,11 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
 
     public void ApplyEvent(long inputTokens, long outputTokens, OverlayState state)
     {
+        if (_state == OverlayState.Active && state != OverlayState.Active)
+        {
+            _pendingFrames.Clear();
+        }
+
         var previousIn = _previousInputTokens ?? inputTokens;
         var previousOut = _previousOutputTokens ?? outputTokens;
 
@@ -182,6 +189,11 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
 
     public void AdvanceAnimationFrame()
     {
+        if (_pendingFrames.Count == 0 && _state == OverlayState.Active)
+        {
+            EnqueueActiveLoopFrames();
+        }
+
         if (_pendingFrames.TryDequeue(out var frame))
         {
             CurrentSpriteKey = frame;
@@ -199,6 +211,23 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
         }
 
         return ToAnimationKind(CurrentSpriteKey);
+    }
+
+    private void EnqueueActiveLoopFrames()
+    {
+        EnqueueBurstFrames(SpriteSet.In0, SpriteSet.In1, ActiveLoopBurstRepeatCount);
+        EnqueueBurstFrames(SpriteSet.Out0, SpriteSet.Out1, ActiveLoopBurstRepeatCount);
+    }
+
+    private void EnqueueBurstFrames(string firstFrame, string secondFrame, int repeatCount)
+    {
+        for (var repeat = 0; repeat < repeatCount; repeat++)
+        {
+            for (var index = 0; index < _animationQueue.Settings.BurstFrameCount; index++)
+            {
+                _pendingFrames.Enqueue(index % 2 == 0 ? firstFrame : secondFrame);
+            }
+        }
     }
 
     private void SetState(OverlayState state)

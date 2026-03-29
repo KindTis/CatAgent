@@ -9,7 +9,8 @@
         WindowStyle="None"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
-        Topmost="True">
+        Topmost="True"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown">
     <Grid x:Name="Root" Background="#01000000">
         <Image Width="200"
                Height="200"
