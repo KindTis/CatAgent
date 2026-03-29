@@ -4,6 +4,56 @@ namespace CatAgent.Launcher.Runtime;
 
 public sealed class CodexProcessRunner
 {
+    public async Task<int> RunAttachedAsync(
+        LauncherOptions options,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = options.Executable,
+            UseShellExecute = false,
+            RedirectStandardInput = false,
+            RedirectStandardOutput = false,
+            RedirectStandardError = false,
+        };
+        startInfo.Environment["CODEX_HOME"] = options.CodexHome;
+
+        foreach (var arg in options.CodexArgs)
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        using var process = new Process
+        {
+            StartInfo = startInfo,
+            EnableRaisingEvents = true,
+        };
+
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Failed to start codex process.");
+        }
+
+        using var registration = cancellationToken.Register(() =>
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+            }
+        });
+
+        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        return process.ExitCode;
+    }
+
     public async Task<int> RunAsync(
         LauncherOptions options,
         TextReader input,
@@ -29,6 +79,7 @@ public sealed class CodexProcessRunner
             StandardOutputEncoding = Console.OutputEncoding,
             StandardErrorEncoding = Console.OutputEncoding,
         };
+        startInfo.Environment["CODEX_HOME"] = options.CodexHome;
 
         foreach (var arg in options.CodexArgs)
         {

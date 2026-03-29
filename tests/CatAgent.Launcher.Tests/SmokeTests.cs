@@ -17,6 +17,7 @@ public class SmokeTests
         var options = new LauncherOptions
         {
             Executable = "powershell.exe",
+            CodexHome = @"C:\temp\codex-home-test",
             CodexArgs = new[]
             {
                 "-NoProfile",

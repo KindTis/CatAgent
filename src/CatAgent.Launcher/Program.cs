@@ -17,7 +17,6 @@ static async Task<int> RunAsync(string[] args)
     var options = LauncherOptions.Parse(args);
     var stateEngine = new StateEngine(TimeSpan.FromSeconds(5));
     var tokenEstimator = new TokenEstimator();
-    var reporter = new ConsoleReporter(Console.Error);
     var runner = new CodexProcessRunner();
     await using var overlayPipeServer = new OverlayPipeServer(OverlayPipeName);
     await overlayPipeServer.StartAsync();
@@ -28,9 +27,13 @@ static async Task<int> RunAsync(string[] args)
         Console.IsInputRedirected,
         Console.IsOutputRedirected,
         Console.IsErrorRedirected);
+    var runtimeLogWriter = RuntimeLogPolicy.ShouldLogInteractiveDiagnostics(executionMode)
+        ? Console.Error
+        : TextWriter.Null;
+    var reporter = new ConsoleReporter(runtimeLogWriter);
     using var cancellationSource = new CancellationTokenSource();
     AppServerBootstrapper? appServerBootstrapper = null;
-    Task? appServerTask = null;
+    AppServerProxyBridge? appServerProxyBridge = null;
     Process? overlayProcess = null;
 
     ConsoleCancelEventHandler? cancelHandler = (_, eventArgs) =>
@@ -43,42 +46,49 @@ static async Task<int> RunAsync(string[] args)
 
     try
     {
-        overlayProcess = TryLaunchOverlayProcess(Console.Error);
+        overlayProcess = TryLaunchOverlayProcess(runtimeLogWriter);
 
         try
         {
             appServerBootstrapper = await AppServerBootstrapper.StartAsync(
                 options.Executable,
-                Console.Error,
+                options.CodexHome,
+                runtimeLogWriter,
                 cancellationSource.Token);
-            options = new LauncherOptions
-            {
-                Executable = options.Executable,
-                CodexArgs = BuildRemoteCodexArgs(options.CodexArgs, appServerBootstrapper.Endpoint),
-            };
-
-            var appServerAdapter = new AppServerEventAdapter();
-            appServerTask = appServerAdapter.RunAsync(
+            appServerProxyBridge = await AppServerProxyBridge.StartAsync(
                 appServerBootstrapper.Endpoint,
                 message =>
                 {
                     lock (syncRoot)
                     {
+                        if (!overlayTracker.HasValue ||
+                            overlayTracker.InputTotal != message.TokenInTotal ||
+                            overlayTracker.OutputTotal != message.TokenOutTotal)
+                        {
+                            runtimeLogWriter.WriteLine(
+                                $"[catagent] app-server totals: input={message.TokenInTotal} output={message.TokenOutTotal}");
+                        }
+
                         overlayPublisher.PublishAsync(message).GetAwaiter().GetResult();
                         SyncOverlayTracker(tracker: overlayTracker, message);
                     }
                 },
+                runtimeLogWriter,
                 cancellationSource.Token);
+
+            options = options.WithCodexArgs(
+                BuildRemoteCodexArgs(options.CodexArgs, appServerProxyBridge.Endpoint));
         }
         catch (Exception appServerError)
         {
-            Console.Error.WriteLine($"[catagent] app-server disabled: {appServerError.Message}");
+            runtimeLogWriter.WriteLine($"[catagent] app-server disabled: {appServerError.Message}");
         }
 
         lock (syncRoot)
         {
             stateEngine.OnCodexStarted(DateTimeOffset.Now);
             reporter.ReportState(stateEngine.Current);
+            runtimeLogWriter.WriteLine($"[catagent] codex_home: {options.CodexHome}");
             PublishOverlayIfChanged(stateEngine, tokenEstimator, overlayPublisher, overlayTracker, DateTimeOffset.Now);
         }
 
@@ -128,19 +138,10 @@ static async Task<int> RunAsync(string[] args)
     finally
     {
         cancellationSource.Cancel();
-        if (appServerTask is not null)
+
+        if (appServerProxyBridge is not null)
         {
-            try
-            {
-                await appServerTask;
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception appServerError)
-            {
-                Console.Error.WriteLine($"[catagent] app-server stream stopped: {appServerError.Message}");
-            }
+            await appServerProxyBridge.DisposeAsync();
         }
 
         if (appServerBootstrapper is not null)
@@ -238,6 +239,13 @@ static void PublishOverlayIfChanged(
     var inputTotal = tokenEstimator.InputTotal;
     var outputTotal = tokenEstimator.OutputTotal;
 
+    // Never regress counters if a richer source (app-server) already reported larger totals.
+    if (tracker.HasValue)
+    {
+        inputTotal = Math.Max(inputTotal, tracker.InputTotal);
+        outputTotal = Math.Max(outputTotal, tracker.OutputTotal);
+    }
+
     if (tracker.HasValue &&
         tracker.State == currentState &&
         tracker.InputTotal == inputTotal &&
@@ -325,7 +333,17 @@ static Process? TryLaunchOverlayProcess(TextWriter log)
             UseShellExecute = true,
         };
 
-        return Process.Start(startInfo);
+        var process = Process.Start(startInfo);
+        if (process is not null)
+        {
+            log.WriteLine($"[catagent] overlay launched (pid={process.Id}, path={overlayPath})");
+        }
+        else
+        {
+            log.WriteLine("[catagent] overlay launch returned null process.");
+        }
+
+        return process;
     }
     catch (Exception error)
     {

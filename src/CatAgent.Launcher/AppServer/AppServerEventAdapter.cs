@@ -51,6 +51,11 @@ public sealed class AppServerEventAdapter
         using var document = JsonDocument.Parse(notificationJson);
         var root = document.RootElement;
 
+        if (TryMapThreadResponse(root, timestamp, out message))
+        {
+            return true;
+        }
+
         if (!root.TryGetProperty("method", out var methodElement) || methodElement.ValueKind != JsonValueKind.String)
         {
             return false;
@@ -111,16 +116,45 @@ public sealed class AppServerEventAdapter
         return true;
     }
 
+    private bool TryMapThreadResponse(JsonElement root, DateTimeOffset timestamp, out OverlayEventMessage? message)
+    {
+        message = null;
+
+        if (!root.TryGetProperty("result", out var resultElement))
+        {
+            return false;
+        }
+
+        if (!resultElement.TryGetProperty("thread", out var threadElement))
+        {
+            return false;
+        }
+
+        if (!threadElement.TryGetProperty("id", out var threadIdElement) || threadIdElement.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        var threadId = threadIdElement.GetString();
+        if (string.IsNullOrWhiteSpace(threadId))
+        {
+            return false;
+        }
+
+        _activeThreadId = threadId;
+        _currentState = TryReadThreadStatusType(threadElement, out var statusType)
+            ? MapStatusType(statusType)
+            : OverlayState.Idle;
+
+        message = OverlayEventMessage.CreateState(_currentState, _tokenInTotal, _tokenOutTotal, timestamp);
+        return true;
+    }
+
     private bool TryMapStatusChanged(JsonElement paramsElement, DateTimeOffset timestamp, out OverlayEventMessage? message)
     {
         message = null;
 
         if (!TryReadThreadId(paramsElement, out var threadId))
-        {
-            return false;
-        }
-
-        if (!ShouldTrackThread(threadId))
         {
             return false;
         }
@@ -131,6 +165,11 @@ public sealed class AppServerEventAdapter
         }
 
         if (!TryReadStatusType(statusElement, out var statusType))
+        {
+            return false;
+        }
+
+        if (!TryTrackThreadForStatus(threadId, statusType))
         {
             return false;
         }
@@ -164,28 +203,31 @@ public sealed class AppServerEventAdapter
             return false;
         }
 
-        if (!TryReadInt(totalElement, "inputTokens", out var inputTokens))
+        if (!TryReadLong(totalElement, "inputTokens", out var inputTokens))
         {
             return false;
         }
 
-        if (!TryReadInt(totalElement, "cachedInputTokens", out var cachedInputTokens))
+        if (!TryReadLong(totalElement, "cachedInputTokens", out var cachedInputTokens))
         {
             return false;
         }
 
-        if (!TryReadInt(totalElement, "outputTokens", out var outputTokens))
+        if (!TryReadLong(totalElement, "outputTokens", out var outputTokens))
         {
             return false;
         }
 
-        if (!TryReadInt(totalElement, "reasoningOutputTokens", out var reasoningOutputTokens))
+        if (!TryReadLong(totalElement, "reasoningOutputTokens", out var reasoningOutputTokens))
         {
             return false;
         }
 
-        _tokenInTotal = checked(inputTokens + cachedInputTokens);
-        _tokenOutTotal = checked(outputTokens + reasoningOutputTokens);
+        var inputTotal = SaturatingAddNonNegative(inputTokens, cachedInputTokens);
+        var outputTotal = SaturatingAddNonNegative(outputTokens, reasoningOutputTokens);
+
+        _tokenInTotal = ClampToInt(inputTotal);
+        _tokenOutTotal = ClampToInt(outputTotal);
         message = OverlayEventMessage.CreateState(_currentState, _tokenInTotal, _tokenOutTotal, timestamp);
         return true;
     }
@@ -204,6 +246,8 @@ public sealed class AppServerEventAdapter
             return false;
         }
 
+        // Allow subsequent status/token events from another resumed thread to become tracked.
+        _activeThreadId = null;
         _currentState = OverlayState.Disconnect;
         message = OverlayEventMessage.CreateState(_currentState, _tokenInTotal, _tokenOutTotal, timestamp);
         return true;
@@ -223,6 +267,22 @@ public sealed class AppServerEventAdapter
         }
 
         return string.Equals(_activeThreadId, threadId, StringComparison.Ordinal);
+    }
+
+    private bool TryTrackThreadForStatus(string threadId, string statusType)
+    {
+        if (string.IsNullOrWhiteSpace(threadId))
+        {
+            return false;
+        }
+
+        if (string.Equals(statusType, "active", StringComparison.Ordinal))
+        {
+            _activeThreadId = threadId;
+            return true;
+        }
+
+        return ShouldTrackThread(threadId);
     }
 
     private static bool TryReadThreadStatusType(JsonElement threadElement, out string statusType)
@@ -255,6 +315,7 @@ public sealed class AppServerEventAdapter
         return statusType switch
         {
             "active" => OverlayState.Active,
+            "notLoaded" => OverlayState.Idle,
             "idle" => OverlayState.Idle,
             _ => OverlayState.Disconnect,
         };
@@ -273,7 +334,7 @@ public sealed class AppServerEventAdapter
         return !string.IsNullOrWhiteSpace(threadId);
     }
 
-    private static bool TryReadInt(JsonElement element, string propertyName, out int value)
+    private static bool TryReadLong(JsonElement element, string propertyName, out long value)
     {
         value = 0;
         if (!element.TryGetProperty(propertyName, out var prop))
@@ -283,9 +344,37 @@ public sealed class AppServerEventAdapter
 
         return prop.ValueKind switch
         {
-            JsonValueKind.Number => prop.TryGetInt32(out value),
+            JsonValueKind.Number => prop.TryGetInt64(out value),
             _ => false,
         };
+    }
+
+    private static long SaturatingAddNonNegative(long left, long right)
+    {
+        left = Math.Max(0, left);
+        right = Math.Max(0, right);
+
+        if (long.MaxValue - left < right)
+        {
+            return long.MaxValue;
+        }
+
+        return left + right;
+    }
+
+    private static int ClampToInt(long value)
+    {
+        if (value <= 0)
+        {
+            return 0;
+        }
+
+        if (value >= int.MaxValue)
+        {
+            return int.MaxValue;
+        }
+
+        return (int)value;
     }
 
     private static async Task InitializeAsync(ClientWebSocket socket, CancellationToken cancellationToken)

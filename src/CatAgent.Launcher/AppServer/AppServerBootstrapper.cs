@@ -23,14 +23,17 @@ public sealed class AppServerBootstrapper : IAsyncDisposable
 
     public static async Task<AppServerBootstrapper> StartAsync(
         string codexExecutable,
+        string codexHome,
         TextWriter logWriter,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(codexExecutable);
+        ArgumentException.ThrowIfNullOrWhiteSpace(codexHome);
         ArgumentNullException.ThrowIfNull(logWriter);
 
         var port = AllocateFreeTcpPort();
-        var endpoint = new Uri($"ws://127.0.0.1:{port}");
+        var listenUrl = BuildListenUrl(port);
+        var endpoint = new Uri(listenUrl);
         var startInfo = new ProcessStartInfo
         {
             FileName = codexExecutable,
@@ -40,9 +43,10 @@ public sealed class AppServerBootstrapper : IAsyncDisposable
             RedirectStandardError = true,
             CreateNoWindow = true,
         };
+        startInfo.Environment["CODEX_HOME"] = codexHome;
         startInfo.ArgumentList.Add("app-server");
         startInfo.ArgumentList.Add("--listen");
-        startInfo.ArgumentList.Add(endpoint.ToString());
+        startInfo.ArgumentList.Add(listenUrl);
 
         var process = new Process
         {
@@ -61,6 +65,16 @@ public sealed class AppServerBootstrapper : IAsyncDisposable
         await WaitForReadyAsync(process, endpoint, cancellationToken);
 
         return new AppServerBootstrapper(process, endpoint, stdoutPumpTask, stderrPumpTask);
+    }
+
+    public static string BuildListenUrl(int port)
+    {
+        if (port <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(port), "Port must be a positive integer.");
+        }
+
+        return $"ws://127.0.0.1:{port}";
     }
 
     public async ValueTask DisposeAsync()
@@ -103,6 +117,11 @@ public sealed class AppServerBootstrapper : IAsyncDisposable
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         linked.CancelAfter(TimeSpan.FromSeconds(10));
+        var readyzUri = new UriBuilder("http", endpoint.Host, endpoint.Port, "readyz").Uri;
+        using var httpClient = new HttpClient
+        {
+            Timeout = TimeSpan.FromSeconds(1),
+        };
 
         while (!linked.IsCancellationRequested)
         {
@@ -111,15 +130,13 @@ public sealed class AppServerBootstrapper : IAsyncDisposable
                 throw new InvalidOperationException($"codex app-server exited unexpectedly with code {process.ExitCode}.");
             }
 
-            using var socket = new System.Net.WebSockets.ClientWebSocket();
             try
             {
-                await socket.ConnectAsync(endpoint, linked.Token);
-                await socket.CloseAsync(
-                    System.Net.WebSockets.WebSocketCloseStatus.NormalClosure,
-                    "ready-check",
-                    CancellationToken.None);
-                return;
+                using var response = await httpClient.GetAsync(readyzUri, linked.Token);
+                if (response.IsSuccessStatusCode)
+                {
+                    return;
+                }
             }
             catch (OperationCanceledException) when (linked.IsCancellationRequested)
             {
@@ -139,6 +156,8 @@ public sealed class AppServerBootstrapper : IAsyncDisposable
         TextWriter destination,
         CancellationToken cancellationToken)
     {
+        var invalidGrantHintWritten = false;
+
         while (!cancellationToken.IsCancellationRequested)
         {
             var line = await source.ReadLineAsync(cancellationToken);
@@ -148,6 +167,15 @@ public sealed class AppServerBootstrapper : IAsyncDisposable
             }
 
             await destination.WriteLineAsync($"[catagent][app-server] {line}");
+
+            if (!invalidGrantHintWritten &&
+                line.Contains("invalid_grant", StringComparison.OrdinalIgnoreCase))
+            {
+                invalidGrantHintWritten = true;
+                await destination.WriteLineAsync(
+                    "[catagent] app-server auth refresh failed (invalid_grant). 다른 codex app-server 인스턴스를 종료한 뒤 다시 로그인해 주세요.");
+            }
         }
     }
 }
+
