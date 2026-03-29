@@ -15,6 +15,14 @@ static async Task<int> RunAsync(string[] args)
 {
     const string OverlayPipeName = "catagent-overlay-v1";
     var options = LauncherOptions.Parse(args);
+    var prerequisiteChecker = new CodexPrerequisiteChecker();
+    var prerequisite = prerequisiteChecker.Check(options.Executable);
+    if (prerequisite.Status != CodexPrerequisiteStatus.Available)
+    {
+        Console.Error.WriteLine($"[catagent] {prerequisite.Message}");
+        return 2;
+    }
+
     var stateEngine = new StateEngine(TimeSpan.FromSeconds(5));
     var tokenEstimator = new TokenEstimator();
     var runner = new CodexProcessRunner();

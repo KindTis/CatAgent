@@ -2,6 +2,7 @@
 bin/
 obj/
 .tmp/
+dist/
 docs/appserver-schema/
 docs/appserver-schema.json
 docs/superpowers/plans/
